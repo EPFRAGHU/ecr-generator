@@ -18,6 +18,7 @@ import csv
 import hashlib
 import hmac
 import io
+import json
 import math
 import os
 import re
@@ -53,8 +54,8 @@ IST = timezone(timedelta(hours=5, minutes=30))
 # fix or small change; set APP_BUILD to the actual date and time (IST)
 # of the release commit, read from the clock (never estimated).
 # History is in README.md under "Version history".
-APP_VERSION = "1.15.0"
-APP_BUILD = "15-11-2026 22:26 IST"
+APP_VERSION = "1.16.0"
+APP_BUILD = "14-12-2026 19:20 IST"
 
 
 @app.context_processor
@@ -97,7 +98,8 @@ _registrations_by_ip: dict[str, list[float]] = {}
 
 ADMIN_ENDPOINTS = {"admin", "admin_export", "admin_delete"}
 REGISTERED_ENDPOINTS = {"upload", "import_ecr", "generate_ecr", "generate_exit",
-                        "generate_arrear", "upload_arrear", "generate_pohw", "upload_pohw"}
+                        "generate_arrear", "upload_arrear", "generate_pohw", "upload_pohw",
+                        "ecr_history"}
 
 
 def _recent(log: dict[str, list[float]], ip: str, window: float) -> list[float]:
@@ -866,6 +868,74 @@ def import_ecr():
         "wage_month": wage_month,
         "month_from_file": bool(file_month),
         "estab_code": estab_code,
+    })
+
+
+# ---------------------------------------------------------------------------
+# Member history: many ECR text files combined into one record per member.
+# The figures are taken from the files as filed (not recalculated), so any
+# rate, ceiling or exemption shows as it was. Nothing is stored.
+# ---------------------------------------------------------------------------
+HISTORY_FIELDS = ("gross", "epf_wages", "eps_wages", "edli_wages", "epf_contri",
+                  "eps_contri", "diff", "ncp", "refund")
+MAX_HISTORY_FILES = 600
+
+
+@app.route("/api/history", methods=["POST"])
+def ecr_history():
+    files = request.files.getlist("files")
+    if not files:
+        return jsonify({"error": "Choose one or more ECR text files"}), 400
+    if len(files) > MAX_HISTORY_FILES:
+        return jsonify({"error": f"Choose at most {MAX_HISTORY_FILES} files at a time"}), 400
+    try:
+        given = json.loads(request.form.get("months") or "{}")
+    except ValueError:
+        given = {}
+    if not isinstance(given, dict):
+        given = {}
+
+    loaded, need_month, problems = [], [], []
+    members: dict[str, dict] = {}
+    for f in files:
+        raw = f.read()
+        try:
+            text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            text = raw.decode("latin-1")
+        if "#~#" not in text:
+            problems.append(f"{f.filename}: not an ECR text file")
+            continue
+        month = str(given.get(f.filename) or ecr_filename_hints(f.filename)[1] or "")
+        if not MONTH_RE.fullmatch(month):
+            need_month.append(f.filename)
+            continue
+        lines, bad = parse_ecr_text(text)
+        problems += [f"{f.filename}: {p}" for p in bad]
+        loaded.append({"name": f.filename, "month": month, "members": len(lines)})
+        for line in lines:
+            uan = re.sub(r"\D", "", line["uan"])[:12] or line["uan"]
+            m = members.setdefault(uan, {"uan": uan, "name": "", "entries": []})
+            m["entries"].append({"month": month, "file": f.filename,
+                                 **{k: line[k] for k in HISTORY_FIELDS}, "name": line["name"]})
+
+    if need_month:
+        return jsonify({"status": "needs_months", "need_month": need_month})
+    if not loaded:
+        return jsonify({"error": problems[0] if problems else "No ECR lines found"}), 400
+
+    for m in members.values():
+        m["entries"].sort(key=lambda e: e["month"])
+        m["name"] = m["entries"][-1].pop("name") or m["name"]  # name as in the latest month
+        for e in m["entries"]:
+            e.pop("name", None)
+    _log("history")
+    return jsonify({
+        "status": "ok",
+        "files": sorted(loaded, key=lambda x: x["month"]),
+        "months": sorted({x["month"] for x in loaded}),
+        "problems": problems[:50],
+        "members": sorted(members.values(), key=lambda m: (m["name"].upper(), m["uan"])),
     })
 
 

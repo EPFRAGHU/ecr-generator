@@ -109,6 +109,7 @@
     <button class="tab-btn" data-tab="exit">Exit Register</button>
     <button class="tab-btn" data-tab="arrear">Arrear Register</button>
     <button class="tab-btn" data-tab="pohw" title="Pension on higher wages: POHW arrear file">POHW Arrear</button>
+    <button class="tab-btn" data-tab="history" title="Each member's contributions and NCP days, month by month, from your past ECR text files">Member History</button>
   </div>
 </div>
 
@@ -303,6 +304,42 @@
             <input type="file" id="arrear-upload-input" accept=".xlsx,.xlsm,.xls,.csv" style="display:none;" />
             <a class="btn ghost" href="/api/arrear/template/ECR_arrear_upload_template.xlsx" download="ECR_arrear_upload_template.xlsx">Download sample Excel</a>
             <button class="btn danger" id="arrear-clear-btn" type="button">Clear</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MEMBER HISTORY PANEL: built from past ECR text files; nothing is stored -->
+    <div class="arrear-panel" id="panel-history">
+      <div class="register">
+        <div class="register-head">
+          <h2 id="hist-title">Member History</h2>
+          <input id="hist-search" type="search" placeholder="Search UAN or name" aria-label="Search members by UAN or name" />
+          <span class="count" id="hist-count">No files loaded</span>
+        </div>
+        <p class="arrear-help" id="hist-help">Choose your past ECR text files, as many months as you like, all at once. The wage month is read from each file name (for example ORBBS0017675000202610.txt). Figures are shown exactly as filed. The files are read only to build this view and are not saved. EPFO's member passbook remains the official record.</p>
+        <div class="hist-months" id="hist-months" hidden>
+          <p class="arrear-help">These file names do not show the wage month. Choose the month for each, then load again.</p>
+          <div id="hist-months-list"></div>
+          <button class="btn" id="hist-months-btn" type="button">Load with these months</button>
+        </div>
+        <div class="hist-member-head" id="hist-member-head" hidden>
+          <button class="btn ghost btn-small" id="hist-back-btn" type="button">← All members</button>
+          <div id="hist-flags" class="hist-flags"></div>
+        </div>
+        <div class="ledger-scroll">
+        <table class="ledger" id="hist-table">
+          <thead id="hist-thead"></thead>
+          <tbody id="hist-tbody"></tbody>
+          <tfoot id="hist-tfoot"></tfoot>
+        </table>
+        </div>
+        <div class="register-foot">
+          <div class="foot-buttons">
+            <button class="btn" id="hist-load-btn" type="button">Choose ECR files</button>
+            <input type="file" id="hist-input" accept=".txt,text/plain" multiple style="display:none;" />
+            <button class="btn ghost" id="hist-csv-btn" type="button" disabled>Download CSV</button>
+            <button class="btn danger" id="hist-clear-btn" type="button" disabled>Clear</button>
           </div>
         </div>
       </div>

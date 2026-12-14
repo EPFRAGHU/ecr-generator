@@ -649,8 +649,10 @@ document.querySelectorAll('.tab-btn').forEach(btn=>{
     document.getElementById('panel-exit').classList.toggle('active', tab==='exit');
     document.getElementById('panel-arrear').classList.toggle('active', tab==='arrear');
     document.getElementById('panel-pohw').classList.toggle('active', tab==='pohw');
+    document.getElementById('panel-history').classList.toggle('active', tab==='history');
     document.body.classList.toggle('arrear-mode', tab==='arrear');
     document.body.classList.toggle('pohw-mode', tab==='pohw');
+    document.body.classList.toggle('history-mode', tab==='history');
     currentTab = tab;
     renderStub();
   });
@@ -1430,6 +1432,223 @@ document.getElementById('gen-pohw-btn').addEventListener('click', ()=>{
   downloadGenerated('/api/pohw/generate', {estab_code, wage_month, rows: pohwRows}, 'pohw.txt');
 });
 
+// ---------- member history ----------
+// Past ECR text files combined into one record per member (POST /api/history,
+// nothing stored). Figures are as filed. Flags look only at the months loaded.
+let hist = null;          // last /api/history result
+let histUan = null;       // member shown in the ledger, or null for the list
+let histFiles = [];       // files kept for the "which month?" round trip
+const HIST_SUM = ['epf_wages', 'eps_wages', 'edli_wages', 'epf_contri', 'eps_contri', 'diff', 'ncp'];
+const histFy = m => { const [y, mo] = m.split('-').map(Number); const s = mo >= 4 ? y : y - 1; return `FY ${s}-${String(s + 1).slice(2)}`; };
+const histMon = m => new Date(m + '-01').toLocaleString('en-IN', {month: 'short', year: 'numeric'});
+const histSum = es => Object.fromEntries(HIST_SUM.map(k => [k, es.reduce((s, e)=> s + (Number(e[k]) || 0), 0)]));
+
+// Per-member checks, limited to the months actually loaded.
+function histInfo(m){
+  const es = m.entries, filed = new Set(es.map(e=>e.month));
+  const first = es[0].month, last = es[es.length - 1].month;
+  const gaps = hist.months.filter(x => x > first && x < last && !filed.has(x));
+  // A wage change counts only between months with no NCP days, so absence is not mistaken for a revision.
+  const changes = es.filter((e, i)=> i && e.month !== es[i-1].month && e.ncp === 0 && es[i-1].ncp === 0
+    && e.epf_wages !== es[i-1].epf_wages).length;
+  const epsEs = es.filter(e => e.eps_contri > 0);
+  const epsMonths = Math.max(epsEs.length - histSum(epsEs).ncp / 30, 0);
+  return {first, last, gaps, changes, epsMonths, tot: histSum(es)};
+}
+
+const histServiceText = months => {
+  const whole = Math.floor(months + 1e-9);
+  return `${Math.floor(whole / 12)} yr ${whole % 12} mo`;
+};
+
+function renderHistory(){
+  const thead = document.getElementById('hist-thead'), tbody = document.getElementById('hist-tbody'),
+        tfoot = document.getElementById('hist-tfoot');
+  const loaded = !!hist;
+  document.getElementById('hist-csv-btn').disabled = !loaded;
+  document.getElementById('hist-clear-btn').disabled = !loaded;
+  document.getElementById('hist-search').hidden = !loaded || !!histUan;
+  document.getElementById('hist-member-head').hidden = !histUan;
+  thead.innerHTML = tbody.innerHTML = tfoot.innerHTML = '';
+  if(!loaded){
+    document.getElementById('hist-title').textContent = 'Member History';
+    document.getElementById('hist-count').textContent = 'No files loaded';
+    return;
+  }
+  const span = `${histMon(hist.months[0])} to ${histMon(hist.months[hist.months.length - 1])}`;
+  document.getElementById('hist-count').textContent =
+    `${hist.members.length} member${hist.members.length === 1 ? '' : 's'} · ${hist.files.length} file${hist.files.length === 1 ? '' : 's'} · ${span}`;
+  if(histUan) return renderHistoryMember(hist.members.find(m => m.uan === histUan));
+
+  document.getElementById('hist-title').textContent = 'Member History';
+  thead.innerHTML = `<tr><th class="left">#</th><th class="left">UAN</th><th class="left">Member name</th>
+    <th>From</th><th>To</th><th>Months</th><th>EPF wages</th><th>EE share</th><th>EPS</th><th>ER diff</th>
+    <th>NCP days</th><th title="Approximate EPS service in the loaded months: months with EPS, less NCP days">EPS service</th><th class="left">Checks</th></tr>`;
+  const q = document.getElementById('hist-search').value.trim().toUpperCase();
+  const shown = hist.members.filter(m => !q || m.uan.includes(q) || m.name.toUpperCase().includes(q));
+  shown.forEach((m, i)=>{
+    const h = histInfo(m);
+    const checks = [h.gaps.length ? `${h.gaps.length} month${h.gaps.length === 1 ? '' : 's'} missing` : '',
+                    h.changes ? `${h.changes} wage change${h.changes === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ');
+    const tr = document.createElement('tr');
+    tr.className = 'hist-member-row';
+    tr.tabIndex = 0;
+    tr.title = 'Show this member month by month';
+    tr.innerHTML = `<td class="rownum">${i + 1}</td><td class="left">${escapeHtml(m.uan)}</td><td class="left">${escapeHtml(m.name)}</td>
+      <td>${histMon(h.first)}</td><td>${histMon(h.last)}</td><td>${m.entries.length}</td>
+      <td>${fmt(h.tot.epf_wages)}</td><td>${fmt(h.tot.epf_contri)}</td><td>${fmt(h.tot.eps_contri)}</td><td>${fmt(h.tot.diff)}</td>
+      <td>${fmt(h.tot.ncp)}</td><td>${h.epsMonths ? histServiceText(h.epsMonths) : '—'}</td>
+      <td class="left hist-flag">${checks}</td>`;
+    const open = ()=>{ histUan = m.uan; renderHistory(); };
+    tr.addEventListener('click', open);
+    tr.addEventListener('keydown', e => { if(e.key === 'Enter') open(); });
+    tbody.appendChild(tr);
+  });
+  const t = histSum(shown.flatMap(m => m.entries));
+  tfoot.innerHTML = shown.length ? `<tr class="hist-total"><td></td><td class="left" colspan="5">Total (${shown.length} member${shown.length === 1 ? '' : 's'})</td>
+    <td>${fmt(t.epf_wages)}</td><td>${fmt(t.epf_contri)}</td><td>${fmt(t.eps_contri)}</td><td>${fmt(t.diff)}</td><td>${fmt(t.ncp)}</td><td></td><td></td></tr>` : '';
+}
+
+const histCells = (label, s, cls = '') => `<tr class="${cls}"><td class="left">${label}</td><td>${fmt(s.epf_wages)}</td><td>${fmt(s.eps_wages)}</td>
+  <td>${fmt(s.edli_wages)}</td><td>${fmt(s.epf_contri)}</td><td>${fmt(s.eps_contri)}</td><td>${fmt(s.diff)}</td><td>${fmt(s.ncp)}</td></tr>`;
+
+// One member: every loaded month from first to last, with gaps shown, a subtotal per
+// financial year (April-March) and a grand total.
+function histLedgerRows(m){
+  const h = histInfo(m), rows = [];
+  const months = hist.months.filter(x => x >= h.first && x <= h.last);
+  let fy = null, fyEntries = [], prev = null;
+  const closeFy = ()=>{ if(fy) rows.push({sub: `${fy} total`, s: histSum(fyEntries)}); };
+  months.forEach(month=>{
+    if(histFy(month) !== fy){ closeFy(); fy = histFy(month); fyEntries = []; }
+    const es = m.entries.filter(e => e.month === month);
+    if(!es.length) rows.push({gap: month});
+    es.forEach(e=>{
+      const change = prev && prev.month !== e.month && e.ncp === 0 && prev.ncp === 0 && e.epf_wages !== prev.epf_wages
+        ? (e.epf_wages > prev.epf_wages ? 'up' : 'down') : '';
+      rows.push({e, change});
+      fyEntries.push(e);
+      prev = e;
+    });
+  });
+  closeFy();
+  return {h, rows};
+}
+
+function renderHistoryMember(m){
+  if(!m){ histUan = null; return renderHistory(); }
+  const {h, rows} = histLedgerRows(m);
+  document.getElementById('hist-title').textContent = `${m.name} · UAN ${m.uan}`;
+  document.getElementById('hist-flags').innerHTML = [
+    `${histMon(h.first)} to ${histMon(h.last)}: ${m.entries.length} month${m.entries.length === 1 ? '' : 's'} filed`,
+    `NCP days ${fmt(h.tot.ncp)}`,
+    h.epsMonths ? `EPS service about ${histServiceText(h.epsMonths)} in these months (10 years needed for pension)` : 'No EPS contribution in these months',
+    h.gaps.length ? `<span class="hist-flag">Not in the ECR for ${h.gaps.map(histMon).join(', ')}</span>` : '',
+  ].filter(Boolean).join(' · ');
+  document.getElementById('hist-thead').innerHTML = `<tr><th class="left">Month</th><th>EPF wages</th><th>EPS wages</th>
+    <th>EDLI wages</th><th>EE share</th><th>EPS</th><th>ER diff</th><th>NCP days</th></tr>`;
+  document.getElementById('hist-tbody').innerHTML = rows.map(r=>{
+    if(r.gap) return `<tr class="hist-gap"><td class="left">${histMon(r.gap)}</td><td colspan="7" class="left">not in the ECR for this month</td></tr>`;
+    if(r.sub) return histCells(r.sub, r.s, 'hist-sub');
+    const e = r.e, mark = r.change === 'up' ? ' <span class="hist-up" title="EPF wages rose">▲</span>'
+      : r.change === 'down' ? ' <span class="hist-down" title="EPF wages fell">▼</span>' : '';
+    return `<tr><td class="left">${histMon(e.month)}</td><td>${fmt(e.epf_wages)}${mark}</td><td>${fmt(e.eps_wages)}</td>
+      <td>${fmt(e.edli_wages)}</td><td>${fmt(e.epf_contri)}</td><td>${fmt(e.eps_contri)}</td><td>${fmt(e.diff)}</td><td>${fmt(e.ncp)}</td></tr>`;
+  }).join('');
+  document.getElementById('hist-tfoot').innerHTML = histCells('Total, all months', h.tot, 'hist-total');
+}
+
+async function loadHistory(files, months = {}){
+  const formData = new FormData();
+  files.forEach(f => formData.append('files', f));
+  formData.append('months', JSON.stringify(months));
+  let resp;
+  try{
+    resp = await fetch('/api/history', {method: 'POST', body: formData});
+  }catch(err){
+    showToast('Could not reach the server');
+    return;
+  }
+  if(handleNeedsRegistration(resp)) return;
+  if(resp.status === 413){ showToast('Too much data in one go: choose fewer files', 4000); return; }
+  const data = await resp.json().catch(()=>({error: 'Could not read the files'}));
+  if(!resp.ok){ showToast(data.error || 'Could not read the files', 4000); return; }
+  const box = document.getElementById('hist-months');
+  if(data.status === 'needs_months'){
+    histFiles = files;
+    document.getElementById('hist-months-list').innerHTML = data.need_month.map((name, i)=>
+      `<label>${escapeHtml(name)} <input type="month" data-hist-file="${i}" value="${escapeHtml(months[name] || '')}" /></label>`).join('');
+    document.querySelectorAll('[data-hist-file]').forEach(inp => { inp.dataset.name = data.need_month[Number(inp.dataset.histFile)]; });
+    box.hidden = false;
+    return;
+  }
+  box.hidden = true;
+  histFiles = [];
+  hist = data;
+  histUan = null;
+  renderHistory();
+  if(data.problems.length) showToast(`Loaded, but ${data.problems.length} line${data.problems.length === 1 ? ' was' : 's were'} skipped: ${data.problems[0]}`, 5000);
+  else showToast(`Loaded ${data.files.length} file${data.files.length === 1 ? '' : 's'}`);
+}
+
+const histInput = document.getElementById('hist-input');
+document.getElementById('hist-load-btn').addEventListener('click', ()=> histInput.click());
+histInput.addEventListener('change', ()=>{
+  const files = [...histInput.files];
+  histInput.value = '';
+  if(files.length) loadHistory(files);
+});
+document.getElementById('hist-months-btn').addEventListener('click', ()=>{
+  const months = {};
+  document.querySelectorAll('[data-hist-file]').forEach(inp => { if(inp.value) months[inp.dataset.name] = inp.value; });
+  loadHistory(histFiles, months);
+});
+document.getElementById('hist-search').addEventListener('input', renderHistory);
+document.getElementById('hist-back-btn').addEventListener('click', ()=>{ histUan = null; renderHistory(); });
+document.getElementById('hist-clear-btn').addEventListener('click', ()=>{
+  hist = null; histUan = null; histFiles = [];
+  document.getElementById('hist-search').value = '';
+  document.getElementById('hist-months').hidden = true;
+  renderHistory();
+});
+
+// CSV (opens in Excel): the member list, or the open member's ledger.
+const csvCell = v => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v);
+document.getElementById('hist-csv-btn').addEventListener('click', ()=>{
+  if(!hist) return;
+  let lines, name;
+  if(histUan){
+    const m = hist.members.find(x => x.uan === histUan);
+    const {rows} = histLedgerRows(m);
+    lines = [['Month', 'EPF wages', 'EPS wages', 'EDLI wages', 'EE share', 'EPS', 'ER diff', 'NCP days']];
+    rows.forEach(r=>{
+      if(r.gap) lines.push([histMon(r.gap), 'not in the ECR', '', '', '', '', '', '']);
+      else{
+        const s = r.sub ? r.s : r.e;
+        lines.push([r.sub || histMon(r.e.month), ...HIST_SUM.map(k => s[k])]);
+      }
+    });
+    lines.push(['Total, all months', ...HIST_SUM.map(k => histInfo(m).tot[k])]);
+    name = `member_history_${m.uan}.csv`;
+  }else{
+    lines = [['UAN', 'Member name', 'From', 'To', 'Months', 'EPF wages', 'EE share', 'EPS', 'ER diff', 'NCP days', 'Months missing', 'Wage changes']];
+    hist.members.forEach(m=>{
+      const h = histInfo(m);
+      lines.push([m.uan, m.name, h.first, h.last, m.entries.length, h.tot.epf_wages, h.tot.epf_contri,
+                  h.tot.eps_contri, h.tot.diff, h.tot.ncp, h.gaps.join(' '), h.changes]);
+    });
+    name = 'member_history.csv';
+  }
+  const blob = new Blob(['﻿' + lines.map(r => r.map(csvCell).join(',')).join('\r\n')], {type: 'text/csv'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  showToast(`Downloaded ${name}`);
+});
+
 // ---------- init ----------
 // Default wage month: the month before the current one (ECRs are filed for
 // the previous month's wages).
@@ -1447,3 +1666,4 @@ renderExitTable();
 renderStub();
 renderArrearTable();
 renderPohwTable();
+renderHistory();

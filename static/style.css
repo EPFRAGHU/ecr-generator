@@ -626,6 +626,28 @@
   .foot-buttons{ display: flex; flex-wrap: wrap; gap: 8px; }
   .arrear-panel .register-foot{ flex-wrap: wrap; gap: 10px; }
   .arrear-panel .register-head{ flex-wrap: wrap; gap: 8px 16px; }
+
+  /* Member history: full width (no challan stub), clickable member rows */
+  body.history-mode .stub{ display: none; }
+  #hist-search{
+    font-family: 'IBM Plex Mono', monospace; font-size: 12px;
+    border: 1px solid var(--rule); background: var(--white-ish); color: var(--ink);
+    padding: 3px 6px; min-width: 200px;
+  }
+  #hist-search[hidden]{ display: none; }
+  #hist-table tbody tr.hist-member-row{ cursor: pointer; }
+  #hist-table tbody tr.hist-member-row:focus-visible{ outline: 2px solid var(--stamp); outline-offset: -2px; }
+  #hist-table tr.hist-gap td{ color: var(--pencil); font-style: italic; }
+  #hist-table tr.hist-sub td{ font-weight: 600; background: var(--paper-deep); }
+  #hist-table tr.hist-total td{ font-weight: 700; }
+  .hist-up{ color: var(--green); }
+  .hist-down{ color: var(--stamp); }
+  .hist-flag{ color: var(--warn); }
+  .hist-member-head{ display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; margin: 0 0 10px; }
+  .hist-member-head[hidden], .hist-months[hidden]{ display: none; }
+  .hist-flags{ font-size: 12px; color: var(--ink-soft); line-height: 1.5; }
+  .hist-months{ margin: 0 0 12px; }
+  .hist-months label{ display: flex; gap: 10px; align-items: center; font-size: 12px; margin: 4px 0; }
   .toast{
     position: fixed;
     bottom: 26px;
