@@ -54,8 +54,8 @@ IST = timezone(timedelta(hours=5, minutes=30))
 # fix or small change; set APP_BUILD to the actual date and time (IST)
 # of the release commit, read from the clock (never estimated).
 # History is in README.md under "Version history".
-APP_VERSION = "1.16.0"
-APP_BUILD = "14-12-2026 19:20 IST"
+APP_VERSION = "1.17.0"
+APP_BUILD = "15-12-2026 09:20 IST"
 
 
 @app.context_processor
@@ -99,7 +99,7 @@ _registrations_by_ip: dict[str, list[float]] = {}
 ADMIN_ENDPOINTS = {"admin", "admin_export", "admin_delete"}
 REGISTERED_ENDPOINTS = {"upload", "import_ecr", "generate_ecr", "generate_exit",
                         "generate_arrear", "upload_arrear", "generate_pohw", "upload_pohw",
-                        "ecr_history"}
+                        "generate_part", "upload_part", "ecr_history"}
 
 
 def _recent(log: dict[str, list[float]], ip: str, window: float) -> list[float]:
@@ -1605,6 +1605,193 @@ def pohw_template():
         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         as_attachment=True,
         download_name=POHW_TEMPLATE_FILENAME,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Part payment ECR (EPFO Unified Portal: contribution file for a part
+# payment). Per the portal's Contribution help file, 6 #~#-separated fields
+# per member: UAN, member name, employee EPF contribution, employer EPS
+# contribution, employer EPF contribution, refund of advances. Amounts are
+# entered as paid in this part payment (they need not follow the 12% / 8.33%
+# rates). Portal rules: file name of letters and digits only, a text file of
+# at most 8 MB (larger files zipped, one .txt inside the zip).
+# ---------------------------------------------------------------------------
+PART_TEMPLATE_FILENAME = "ECR_part_payment_upload_template.xlsx"
+PART_FIELD_SYNONYMS = {
+    "uan": ["uan", "universal account number", "member uan"],
+    "name": ["member name", "employee name", "name"],
+    "ee": ["employee epf contribution", "employee epf", "ee epf contribution", "ee epf", "ee share",
+           "employee share", "epf contribution"],
+    "eps": ["employer eps contribution", "employer eps", "er eps contribution", "er eps",
+            "eps contribution", "eps share", "eps contri"],
+    "er": ["employer epf contribution", "employer epf", "er epf contribution", "er epf", "er share",
+           "employer share", "diff"],
+    "refund": ["refund of advances", "refund adv", "refund"],
+}
+PART_REQUIRED = ["uan", "name", "ee", "eps", "er"]
+PART_AMOUNTS = {"ee": "Employee EPF contribution", "eps": "Employer EPS contribution",
+                "er": "Employer EPF contribution", "refund": "Refund of advances"}
+PART_MAX_BYTES = 8 * 1024 * 1024
+
+
+def part_amount_issue(value, label: str) -> str:
+    # Keep in sync with partAmountIssue() in static/app.js.
+    s = str(value if value is not None else "").strip().replace(",", "")
+    if s == "":
+        return ""
+    if not re.fullmatch(r"\d+(\.0+)?", s):
+        return f"{label} must be a whole number of rupees, 0 or more"
+    return ""
+
+
+def _part_amount(value) -> int:
+    s = str(value if value is not None else "").strip().replace(",", "")
+    return int(float(s)) if s else 0
+
+
+def _part_filename(estab_code: str, wage_month: str) -> str:
+    # Portal rule: letters and digits only in the file name.
+    code = re.sub(r"[^A-Za-z0-9]", "", estab_code)[:15]
+    return f"{code}PART{wage_month.replace('-', '')}.txt"
+
+
+@app.route("/api/part/generate", methods=["POST"])
+def generate_part():
+    data = request.get_json(force=True)
+    estab_code = (data.get("estab_code") or "").strip()
+    wage_month = data.get("wage_month", "")
+    rows = data.get("rows") or []
+    if not estab_code:
+        return jsonify({"error": "Establishment code is required"}), 400
+    if not MONTH_RE.fullmatch(wage_month or ""):
+        return jsonify({"error": "Choose the wage month"}), 400
+    if not rows:
+        return jsonify({"error": "Add at least one member to the part payment register"}), 400
+    for n, row in enumerate(rows, start=1):
+        if not re.fullmatch(r"\d{12}", str(row.get("uan", "")).strip()):
+            return jsonify({"error": f"Row {n}: UAN is not a 12-digit number"}), 400
+        if not str(row.get("name", "")).strip():
+            return jsonify({"error": f"Row {n}: member name is missing"}), 400
+        for field, label in PART_AMOUNTS.items():
+            issue = part_amount_issue(row.get(field), label)
+            if issue:
+                return jsonify({"error": f"Row {n}: {issue}"}), 400
+        if not any(_part_amount(row.get(f)) for f in PART_AMOUNTS):
+            return jsonify({"error": f"Row {n}: every amount is 0"}), 400
+    dup = duplicate_uan_issue(rows)
+    if dup:
+        return jsonify({"error": dup}), 400
+
+    lines = []
+    for row in rows:
+        lines.append("#~#".join([
+            str(row.get("uan", "")).strip()[:12],
+            str(row.get("name", "")).strip().upper(),
+            *(str(_part_amount(row.get(f))) for f in ("ee", "eps", "er", "refund")),
+        ]))
+    content = ("\r\n".join(lines) + "\r\n").encode("utf-8")
+    if len(content) > PART_MAX_BYTES:
+        return jsonify({"error": "The file would be over the portal's 8 MB limit: split the members into two part payments, or zip the text file"}), 400
+    _log("part")
+    return send_file(
+        io.BytesIO(content),
+        mimetype="text/plain",
+        as_attachment=True,
+        download_name=_part_filename(estab_code, wage_month),
+    )
+
+
+@app.route("/api/part/upload", methods=["POST"])
+def upload_part():
+    import pandas as pd
+
+    file = request.files.get("file")
+    if file is None:
+        return jsonify({"error": "No file uploaded"}), 400
+    filename = (file.filename or "").lower()
+    try:
+        if filename.endswith((".xlsx", ".xlsm", ".xls")):
+            df = pd.read_excel(file, dtype=str)
+        else:
+            df = pd.read_csv(file, dtype=str)
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"error": f"Could not read file: {exc}"}), 400
+    df = df.dropna(how="all")
+
+    mapping = _guess_columns([str(c) for c in df.columns], PART_FIELD_SYNONYMS)
+    missing = [f for f in PART_REQUIRED if not mapping.get(f)]
+    if missing:
+        names = {"uan": "UAN", "name": "Member name", **PART_AMOUNTS}
+        return jsonify({"error": "Columns not found: " + ", ".join(names[f] for f in missing)
+                        + ". Use the part payment sample Excel."}), 400
+
+    rows = []
+    for _, r in df.iterrows():
+        def get(field):
+            col = mapping.get(field)
+            val = r.get(col, "") if col else ""
+            return "" if pd.isna(val) else _whole_number_text(str(val).strip())
+
+        rows.append({
+            "uan": re.sub(r"\D", "", get("uan"))[:12],
+            "name": get("name"),
+            **{f: get(f).replace(",", "") or "0" for f in PART_AMOUNTS},
+        })
+    _log("upload")
+    return jsonify({"status": "ok", "rows": rows})
+
+
+@app.route("/api/part/template")
+@app.route(f"/api/part/template/{PART_TEMPLATE_FILENAME}")
+def part_template():
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Part payment"
+    for idx, (name, width) in enumerate(
+        [("UAN", 16), ("Member name", 30), ("Employee EPF contribution", 26),
+         ("Employer EPS contribution", 26), ("Employer EPF contribution", 26),
+         ("Refund of advances", 20)], start=1
+    ):
+        cell = ws.cell(row=1, column=idx, value=name)
+        cell.font = Font(bold=True)
+        ws.column_dimensions[cell.column_letter].width = width
+    ws.append(["123467198618", "VIRAT SHARMA", 300, 100, 50, 0])
+    ws.append(["123467198645", "ROHIT VARMA", 1800, 1250, 550, 0])
+    for row in range(2, 1001):
+        ws.cell(row=row, column=1).number_format = "@"
+    ws.freeze_panes = "A2"
+
+    notes = wb.create_sheet("Instructions")
+    for line in [
+        ["Part payment ECR (contribution file) upload sheet — one row per member. Replace the two sample rows."],
+        [],
+        ["UAN", "12-digit UAN (required)"],
+        ["Member name", "As in the UAN record (required)"],
+        ["Employee EPF contribution", "Employee share being paid now, whole rupees (A/c No. 1)"],
+        ["Employer EPS contribution", "Pension share being paid now, whole rupees (A/c No. 10)"],
+        ["Employer EPF contribution", "Employer EPF share (diff) being paid now, whole rupees (A/c No. 1)"],
+        ["Refund of advances", "Whole rupees; 0 if none"],
+        [],
+        ["File format", "UAN#~#NAME#~#EE EPF#~#ER EPS#~#ER EPF#~#REFUND — 6 fields separated by #~#"],
+        ["On the portal", "File name: letters and numbers only; text file up to 8 MB (zip a bigger one, with only the one text file inside)"],
+    ]:
+        notes.append(line)
+    notes.column_dimensions["A"].width = 26
+    notes.column_dimensions["B"].width = 110
+    notes["A1"].font = Font(bold=True)
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return send_file(
+        buf,
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        as_attachment=True,
+        download_name=PART_TEMPLATE_FILENAME,
     )
 
 

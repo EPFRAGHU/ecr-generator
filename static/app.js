@@ -423,6 +423,7 @@ const monthLabel = m => new Date(m + '-01').toLocaleString('en-IN', {month:'long
 function renderStub(){
   if(currentTab === 'arrear') return renderArrearStub();
   if(currentTab === 'pohw') return renderPohwStub();
+  if(currentTab === 'part') return renderPartStub();
   let gross=0, epfw=0, epsw=0, edliw=0, ac1ee=0, ac1er=0, ac10=0, vpf=0, hp116=0;
   wageRows.forEach(row=>{
     const c = calc(row);
@@ -490,6 +491,22 @@ function renderPohwStub(){
   });
 }
 
+// Part payment challan: the A/c No. 1 and A/c No. 10 amounts in the
+// contribution file. Admin and EDLI charges are not in the file.
+function renderPartStub(){
+  const t = partTotals();
+  const monthVal = wageMonth();
+  fillStub({
+    title: monthVal ? `Part payment — ${monthLabel(monthVal)}` : 'Part payment',
+    note: 'Contribution file amounts only: admin charges and EDLI are not part of this file'
+      + (t.refund ? ` · refund of advances ₹${fmt(t.refund)}` : ''),
+    gross: null, epfw: 0, epsw: 0, edliw: 0, ac1ee: t.ee, vpf: 0, ac1er: t.er, hp116: 0, ac10: t.eps,
+    ac2: 0, ac21: 0,
+    wageLabels: '',
+    noExempt: true,
+  });
+}
+
 // Exemption status: three letters for EPF / EPS / EDLI, U = paid to EPFO,
 // E = exempted. EPF exempted: A/c 1 goes to the own PF trust, and A/c 2
 // carries inspection charges instead of admin charges. EDLI exempted: no
@@ -505,6 +522,8 @@ function applyExemption(v){
   const ex = exemptStatus();
   const epfEx = ex[0] === 'E', edliEx = ex[2] === 'E';
   const out = {...v, ac22: 0, epfEx, edliEx};
+  // Part payment: amounts are shown exactly as entered for the file.
+  if(v.noExempt) return {...out, epfEx: false, edliEx: false};
   if(epfEx){
     out.ac1ee = out.ac1er = out.vpf = out.hp116Er = 0;
     out.ac2 = Math.max(Math.round(v.epfw * inspRate('insp-pf')), inspMin(v.inspMonth, 8750, 5));
@@ -649,9 +668,11 @@ document.querySelectorAll('.tab-btn').forEach(btn=>{
     document.getElementById('panel-exit').classList.toggle('active', tab==='exit');
     document.getElementById('panel-arrear').classList.toggle('active', tab==='arrear');
     document.getElementById('panel-pohw').classList.toggle('active', tab==='pohw');
+    document.getElementById('panel-part').classList.toggle('active', tab==='part');
     document.getElementById('panel-history').classList.toggle('active', tab==='history');
     document.body.classList.toggle('arrear-mode', tab==='arrear');
     document.body.classList.toggle('pohw-mode', tab==='pohw');
+    document.body.classList.toggle('part-mode', tab==='part');
     document.body.classList.toggle('history-mode', tab==='history');
     currentTab = tab;
     renderStub();
@@ -1432,6 +1453,148 @@ document.getElementById('gen-pohw-btn').addEventListener('click', ()=>{
   downloadGenerated('/api/pohw/generate', {estab_code, wage_month, rows: pohwRows}, 'pohw.txt');
 });
 
+// ---------- part payment register ----------
+// Contribution file for a part payment (portal Contribution help file):
+// UAN#~#NAME#~#EE EPF#~#ER EPS#~#ER EPF#~#REFUND. Amounts are what is being
+// paid now, in whole rupees. Keep partAmountIssue() in sync with
+// part_amount_issue() in app.py.
+let partRows = [];
+const PART_AMOUNTS = ['ee', 'eps', 'er', 'refund'];
+const PART_LABELS = {ee: 'Employee EPF', eps: 'Employer EPS', er: 'Employer EPF', refund: 'Refund'};
+const partNum = v => Number(String(v ?? '').trim().replace(/,/g, '')) || 0;
+
+function partAmountIssue(v){
+  const s = String(v ?? '').trim().replace(/,/g, '');
+  return s === '' || /^\d+(\.0+)?$/.test(s) ? '' : 'whole rupees, 0 or more';
+}
+
+function partRowIssue(row){
+  if(!isValidUAN(row.uan)) return 'not 12 digits';
+  if(!String(row.name ?? '').trim()) return 'name missing';
+  for(const k of PART_AMOUNTS){
+    if(partAmountIssue(row[k])) return `${PART_LABELS[k]}: whole rupees, 0 or more`;
+  }
+  if(PART_AMOUNTS.every(k => partNum(row[k]) === 0)) return 'every amount is 0';
+  const uan = String(row.uan).trim();
+  return partRows.some(r => r !== row && String(r.uan).trim() === uan) ? 'duplicate UAN' : '';
+}
+
+function partTotals(){
+  const t = {ee:0, eps:0, er:0, refund:0};
+  partRows.forEach(r => PART_AMOUNTS.forEach(k => { t[k] += partNum(r[k]); }));
+  return t;
+}
+
+function renderPartTable(){
+  const tbody = document.getElementById('part-tbody');
+  tbody.innerHTML = '';
+  partRows.forEach((row, i)=>{
+    const issue = partRowIssue(row);
+    const tr = document.createElement('tr');
+    if(issue) tr.classList.add('issue-row');
+    const amt = k => `<td class="editable input-box" contenteditable="true" inputmode="numeric" data-tfield="${k}" data-i="${i}">${escapeHtml(row[k] ?? 0)}</td>`;
+    tr.innerHTML = `
+      <td class="rownum">${i+1}</td>
+      <td class="left editable" contenteditable="true" data-tfield="uan" data-i="${i}" data-note="${escapeHtml(issue)}">${escapeHtml(row.uan)}</td>
+      <td class="left editable" contenteditable="true" data-tfield="name" data-i="${i}">${escapeHtml(row.name)}</td>
+      ${PART_AMOUNTS.map(amt).join('')}
+      <td class="delete-cell"><button class="del-btn" data-tdel="${i}">×</button></td>
+    `;
+    tbody.appendChild(tr);
+  });
+  const t = partTotals();
+  document.getElementById('part-tfoot').innerHTML = partRows.length
+    ? `<tr><td></td><td class="left" colspan="2">Total (${partRows.length} member${partRows.length === 1 ? '' : 's'})</td>${PART_AMOUNTS.map(k=>`<td>${fmt(t[k])}</td>`).join('')}<td></td></tr>` : '';
+  document.getElementById('part-count').textContent = `${partRows.length} entries`;
+  const code = (document.getElementById('estab-code').value.trim() || 'ESTABCODE').replace(/[^A-Za-z0-9]/g, '').slice(0, 15);
+  const month = wageMonth();
+  document.getElementById('fname-part').textContent = month ? `${code}PART${month.replace('-','')}.txt` : '';
+  if(currentTab === 'part') renderStub();
+
+  tbody.querySelectorAll('[data-tfield]').forEach(cell=>{
+    const isAmt = PART_AMOUNTS.includes(cell.dataset.tfield);
+    if(isAmt) cell.addEventListener('focus', ()=>{ cell.textContent = ''; });
+    cell.addEventListener('blur', e=>{
+      const row = partRows[Number(cell.dataset.i)];
+      const note = cell.querySelector('.issue-note');
+      const val = cell.textContent.replace(note ? note.textContent : '', '').trim();
+      // An amount cell left blank keeps its previous value.
+      if(!(isAmt && val === '')) row[cell.dataset.tfield] = isAmt ? val.replace(/,/g, '') : val;
+      const next = e.relatedTarget;
+      const sel = next && next.dataset && next.dataset.tfield ? `[data-tfield="${next.dataset.tfield}"][data-i="${next.dataset.i}"]` : null;
+      renderPartTable();
+      const target = sel && document.querySelector(`#part-tbody ${sel}`);
+      if(target) target.focus();
+    });
+  });
+  tbody.querySelectorAll('[data-tdel]').forEach(btn=>{
+    btn.addEventListener('click', ()=>{
+      partRows.splice(Number(btn.dataset.tdel), 1);
+      renderPartTable();
+    });
+  });
+}
+
+document.getElementById('estab-code').addEventListener('input', renderPartTable);
+document.getElementById('wage-month').addEventListener('input', renderPartTable);
+document.getElementById('add-part-btn').addEventListener('click', ()=>{
+  partRows.push({uan:'', name:'New member', ee:0, eps:0, er:0, refund:0});
+  renderPartTable();
+});
+document.getElementById('part-clear-btn').addEventListener('click', ()=>{
+  if(!partRows.length){ showToast('Nothing to clear'); return; }
+  if(!confirm(`Clear all ${partRows.length} part payment row${partRows.length === 1 ? '' : 's'}? This cannot be undone.`)) return;
+  partRows = [];
+  renderPartTable();
+});
+// Copies the full month's figures from the Wage Register (as in the ECR,
+// so an exempted EPF gives 0 EE / ER shares). Replaces the part payment rows.
+document.getElementById('part-fill-btn').addEventListener('click', ()=>{
+  if(!wageRows.length){ showToast('The Wage Register is empty'); return; }
+  if(partRows.length && !confirm(`Replace the ${partRows.length} part payment row${partRows.length === 1 ? '' : 's'} with the ${wageRows.length} member${wageRows.length === 1 ? '' : 's'} from the Wage Register?`)) return;
+  const epfEx = exemptStatus()[0] === 'E';
+  partRows = wageRows.map(r=>{
+    const c = calc(r);
+    return {uan: String(r.uan ?? '').trim(), name: String(r.name ?? '').trim(),
+      ee: epfEx ? 0 : c.epfContri, eps: c.epsContri, er: epfEx ? 0 : c.diff, refund: roundHalfUp(Number(r.refund)||0)};
+  });
+  renderPartTable();
+  showToast(`Copied ${partRows.length} member${partRows.length === 1 ? '' : 's'} — change the amounts to the part being paid`, 4000);
+});
+
+const partUploadInput = document.getElementById('part-upload-input');
+document.getElementById('part-upload-btn').addEventListener('click', ()=> partUploadInput.click());
+partUploadInput.addEventListener('change', async ()=>{
+  const file = partUploadInput.files[0];
+  partUploadInput.value = '';
+  if(!file) return;
+  const formData = new FormData();
+  formData.append('file', file);
+  let resp;
+  try{
+    resp = await fetch('/api/part/upload', {method:'POST', body: formData});
+  }catch(err){
+    showToast('Upload failed — could not reach the server');
+    return;
+  }
+  if(handleNeedsRegistration(resp)) return;
+  const data = await resp.json().catch(()=>({error:'Upload failed'}));
+  if(!resp.ok){ showToast(data.error || 'Upload failed', 6000); return; }
+  partRows.push(...data.rows.map(r=>({uan: r.uan, name: r.name, ee: r.ee, eps: r.eps, er: r.er, refund: r.refund})));
+  renderPartTable();
+  const bad = partRows.filter(partRowIssue).length;
+  showToast(`Imported ${data.rows.length} row${data.rows.length === 1 ? '' : 's'}` + (bad ? ` — ${bad} need a look (highlighted in red)` : ''), 4000);
+});
+
+document.getElementById('gen-part-btn').addEventListener('click', ()=>{
+  const estab_code = document.getElementById('estab-code').value.trim();
+  const wage_month = wageMonth();
+  if(!estab_code || !wage_month){ showToast('Enter establishment code and wage month first'); return; }
+  if(!partRows.length){ showToast('Add at least one member to the part payment register'); return; }
+  if(partRows.some(partRowIssue)){ showToast('Fix the rows highlighted in red before generating'); return; }
+  downloadGenerated('/api/part/generate', {estab_code, wage_month, rows: partRows}, 'part.txt');
+});
+
 // ---------- member history ----------
 // Past ECR text files combined into one record per member (POST /api/history,
 // nothing stored). Figures are as filed. Flags look only at the months loaded.
@@ -1666,4 +1829,5 @@ renderExitTable();
 renderStub();
 renderArrearTable();
 renderPohwTable();
+renderPartTable();
 renderHistory();
