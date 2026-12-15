@@ -109,6 +109,7 @@
     <button class="tab-btn" data-tab="exit">Exit Register</button>
     <button class="tab-btn" data-tab="arrear">Arrear Register</button>
     <button class="tab-btn" data-tab="pohw" title="Pension on higher wages: POHW arrear file">POHW Arrear</button>
+    <button class="tab-btn" data-tab="part" title="Contribution file for a part payment: UAN, name, EE EPF, ER EPS, ER EPF, refund">Part Payment</button>
     <button class="tab-btn" data-tab="history" title="Each member's contributions and NCP days, month by month, from your past ECR text files">Member History</button>
   </div>
 </div>
@@ -249,6 +250,45 @@
             <input type="file" id="pohw-upload-input" accept=".xlsx,.xlsm,.xls,.csv" style="display:none;" />
             <a class="btn ghost" href="/api/pohw/template/ECR_POHW_arrear_upload_template.xlsx" download="ECR_POHW_arrear_upload_template.xlsx">Download sample Excel</a>
             <button class="btn danger" id="pohw-clear-btn" type="button">Clear</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- PART PAYMENT PANEL: contribution file for a part payment -->
+    <div class="arrear-panel" id="panel-part">
+      <div class="register">
+        <div class="register-head">
+          <h2>Part Payment — contribution file</h2>
+          <span class="count" id="part-count">0 entries</span>
+        </div>
+        <p class="arrear-help">For paying part of a month's dues. Enter, for each member, the amounts being paid now: employee EPF contribution, employer EPS contribution, employer EPF contribution (diff) and refund of advances, in whole rupees. The file has 6 fields separated by #~# — UAN, name, EE EPF, ER EPS, ER EPF, refund — as in the portal's Contribution help file. <strong>Fill from Wage Register</strong> copies the full month's figures from the Wage Register tab; change them to the part being paid. The file name has letters and numbers only and uses the Wage month above; the portal takes a text file of up to 8 MB (zip a bigger one, with only that one text file inside).</p>
+        <div class="ledger-scroll">
+        <table class="ledger" id="part-table">
+          <thead>
+            <tr>
+              <th class="left">#</th>
+              <th class="left">UAN</th>
+              <th class="left">Member name</th>
+              <th title="Employee share (A/c No. 1), whole rupees">Employee EPF contri. (₹)</th>
+              <th title="Pension share (A/c No. 10), whole rupees">Employer EPS contri. (₹)</th>
+              <th title="Employer EPF share — the diff (A/c No. 1), whole rupees">Employer EPF contri. (₹)</th>
+              <th>Refund of advances (₹)</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="part-tbody"></tbody>
+          <tfoot id="part-tfoot"></tfoot>
+        </table>
+        </div>
+        <div class="register-foot">
+          <div class="foot-buttons">
+            <button class="btn" id="add-part-btn" type="button">+ Add member</button>
+            <button class="btn ghost" id="part-fill-btn" type="button" title="Copy each member's EPF, EPS and diff contributions and refund from the Wage Register">Fill from Wage Register</button>
+            <button class="btn ghost" id="part-upload-btn" type="button">Upload Excel / CSV</button>
+            <input type="file" id="part-upload-input" accept=".xlsx,.xlsm,.xls,.csv" style="display:none;" />
+            <a class="btn ghost" href="/api/part/template/ECR_part_payment_upload_template.xlsx" download="ECR_part_payment_upload_template.xlsx">Download sample Excel</a>
+            <button class="btn danger" id="part-clear-btn" type="button">Clear</button>
           </div>
         </div>
       </div>
@@ -395,6 +435,9 @@
       </button>
       <button class="btn-generate for-pohw" id="gen-pohw-btn" type="button">Generate POHW arrear text file
         <span class="fname" id="fname-pohw"></span>
+      </button>
+      <button class="btn-generate for-part" id="gen-part-btn" type="button">Generate part payment text file
+        <span class="fname" id="fname-part"></span>
       </button>
     </div>
   </div>

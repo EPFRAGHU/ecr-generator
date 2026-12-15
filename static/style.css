@@ -605,9 +605,9 @@
 
   /* The challan summary follows the open tab: wage (and exit) register,
      Arrear Register or POHW Arrear, each with its own Generate button. */
-  .stub .for-arrear, .stub .for-pohw{ display: none; }
-  body.arrear-mode .stub .for-wage, body.pohw-mode .stub .for-wage{ display: none; }
-  body.arrear-mode .stub .for-arrear, body.pohw-mode .stub .for-pohw{ display: block; }
+  .stub .for-arrear, .stub .for-pohw, .stub .for-part{ display: none; }
+  body.arrear-mode .stub .for-wage, body.pohw-mode .stub .for-wage, body.part-mode .stub .for-wage{ display: none; }
+  body.arrear-mode .stub .for-arrear, body.pohw-mode .stub .for-pohw, body.part-mode .stub .for-part{ display: block; }
   .arrear-controls{
     display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center;
     font-size: 12px; color: var(--ink-soft);

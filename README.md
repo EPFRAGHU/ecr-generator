@@ -86,6 +86,14 @@ minutes. Visitors stay registered on their device for a year.
   using the page's wage month. On the portal the wage month must be the
   current wage month, and a UAN already with an approved, in-process or
   paid POHW arrear cannot be filed again.
+- **Part Payment tab** — makes the contribution file for a part payment,
+  as in the portal's Contribution help file: 6 `#~#` fields per member —
+  UAN, name, employee EPF contribution, employer EPS contribution, employer
+  EPF contribution, refund of advances — with the amounts being paid now,
+  in whole rupees. "Fill from Wage Register" copies the full month's
+  figures to start from. Excel/CSV upload with a sample sheet
+  (`/api/part/template`); file name `<estab>PART<YYYYMM>.txt` (letters and
+  digits only, as the portal requires); files over 8 MB are refused.
 - **Import ECR file** — loads an ECR text file (`#~#` format, 11 fields) back
   into the wage register. Each line is worked back to the full-month EPF
   wage and the member's options (EPS member, higher EPF, higher pension,
@@ -166,6 +174,7 @@ changes.
 
 | Version | Date (IST) | Changes |
 |---|---|---|
+| 1.17.0 | 15-12-2026 09:20 | Part Payment tab: contribution file for a part payment (6 `#~#` fields: UAN, name, employee EPF, employer EPS, employer EPF contribution, refund of advances) as in the portal's Contribution help file; amounts entered per member, filled from the Wage Register, or uploaded from Excel/CSV with a sample sheet; challan summary for A/c No. 1 and 10; file name `<estab>PART<YYYYMM>.txt`, letters and digits only; 8 MB limit checked |
 | 1.16.0 | 14-12-2026 19:20 | Member History tab: choose many past ECR text files at once to see each member's contributions and NCP days month by month, with financial-year subtotals and totals, missing months, wage rises and falls, approximate EPS service, search and CSV download; figures as filed, nothing stored |
 | 1.15.0 | 15-11-2026 22:26 | Historical wage ceilings: ₹5,000 from 16-11-1995, ₹6,500 from 01-06-2001, ₹15,000 from 01-09-2014 (₹25,000 from 17-09-2026 as before), in the wage register and the arrear register; EPS only from 16-11-1995 (November 1995 counts 15 of 30 days); arrear months can start from November 1995 |
 | 1.14.0 | 13-11-2026 09:31 | 50% wage rule warning (Code on Social Security, s. 2(88)): a row whose EPF wages are below half the gross is flagged with the minimum EPF wage, when that would change the ECR (a capped member only up to the ceiling); a warning only, it never blocks the file |
